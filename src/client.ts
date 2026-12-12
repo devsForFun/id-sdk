@@ -25,7 +25,10 @@ export function createDfidClient(config: Partial<DfidClientConfig> = {}): {
     config: DfidClientConfig;
 } {
     const resolved: DfidClientConfig = {
-        url: config.url ?? process.env.DEVSFORFUN_ID_URL ?? 'https://devsforfun.app',
+        // `www.` matters: the apex redirects to www (dropping Authorization
+        // headers), and the new hub accepts only its exact URL as the RFC
+        // 8707 `resource` that auth.* sends by default.
+        url: config.url ?? process.env.DEVSFORFUN_ID_URL ?? 'https://www.devsforfun.app',
         projectId: config.projectId ?? process.env.DEVSFORFUN_ID_PROJECT_ID ?? '',
         hmacSecret: config.hmacSecret ?? process.env.DEVSFORFUN_ID_HMAC_SECRET ?? '',
         oauthClientId:

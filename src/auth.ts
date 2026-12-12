@@ -15,6 +15,26 @@ function requireOauthClientId(config: DfidClientConfig): string {
     return config.oauthClientId;
 }
 
+/**
+ * RFC 8707 resource indicator(s) for signIn / handleCallback /
+ * refreshSession: one URL, a list, or `false` (or `[]`) to send none.
+ * Omitted: the hub URL (`config.url`, trailing slashes removed).
+ */
+export type DfidResourceOption = string | readonly string[] | false;
+
+// The new hub (Better Auth) mints JWT access tokens only for a registered
+// resource, and the one a satellite may ask for is the hub URL itself — any
+// other value is `invalid_target`, compared as an exact string (hence the
+// trailing-slash trim). The new hub also binds the hub URL when a request
+// names none, so sending it is belt and braces. The old hub (GoTrue) ignores
+// the parameter. Send the same value on authorize, code exchange and refresh.
+function resourcesFor(config: DfidClientConfig, resource: DfidResourceOption | undefined): string[] {
+    if (resource === false) return [];
+    if (resource === undefined) return [config.url.replace(/\/+$/, '')];
+    const list = typeof resource === 'string' ? [resource] : resource;
+    return list.map((r) => r.trim()).filter(Boolean);
+}
+
 const DEFAULT_TIMEOUT_MS = 10_000;
 
 // Transient-retry schedule for refreshSession. The hub rotates refresh tokens
@@ -196,16 +216,19 @@ export function createAuth(config: DfidClientConfig) {
     const inflightRefreshes = new Map<string, Promise<TokenResponse>>();
 
     return {
-        // Build the redirect URL to start the OAuth code flow. This points
-        // at the hub's /oauth/authorize, which forwards vanilla OAuth params
-        // (those without an authorization_id) to Supabase's OAuth server —
-        // Supabase validates and bounces back to the consent screen. See
-        // app/(auth)/oauth/authorize/page.tsx on the hub for the wrapper.
+        // Build the redirect URL to start the OAuth code flow at the hub's
+        // /oauth/authorize. The hub checks the client and redirect_uri, runs
+        // its sign-in and consent screens, then redirects back to
+        // redirect_uri with `code` and `state` (the new hub also adds `iss`,
+        // RFC 9207 — ignore query parameters you don't know).
+        //
+        // `resource` (RFC 8707): defaults to the hub URL; see resourcesFor.
         signIn(opts: {
             redirectUri: string;
             scopes?: string[];
             state?: string;
             codeChallenge?: string;
+            resource?: DfidResourceOption;
         }): string {
             const clientId = requireOauthClientId(config);
             const url = new URL('/oauth/authorize', config.url);
@@ -218,12 +241,12 @@ export function createAuth(config: DfidClientConfig) {
                 url.searchParams.set('code_challenge', opts.codeChallenge);
                 url.searchParams.set('code_challenge_method', 'S256');
             }
+            for (const r of resourcesFor(config, opts.resource)) url.searchParams.append('resource', r);
             return url.toString();
         },
 
         // Build the redirect URL for sign-out. Satellite handles its own
-        // session teardown separately (clearing cookies, calling Supabase
-        // signOut, etc).
+        // session teardown separately (clearing its cookies, etc).
         signOut(opts: { redirectUri?: string } = {}): string {
             const url = new URL('/logout', config.url);
             if (opts.redirectUri) url.searchParams.set('next', opts.redirectUri);
@@ -269,10 +292,12 @@ export function createAuth(config: DfidClientConfig) {
         // Exchange the OAuth code for tokens (server-side; needs PKCE verifier).
         // No retry: authorization codes are single-use — a retried exchange
         // whose first attempt reached the server can never succeed.
+        // `resource`: pass what signIn was given (default: the hub URL).
         async handleCallback(opts: {
             code: string;
             codeVerifier: string;
             redirectUri: string;
+            resource?: DfidResourceOption;
             signal?: AbortSignal;
             timeoutMs?: number;
         }): Promise<TokenResponse> {
@@ -289,6 +314,7 @@ export function createAuth(config: DfidClientConfig) {
             if (config.oauthClientSecret) {
                 params.set('client_secret', config.oauthClientSecret);
             }
+            for (const r of resourcesFor(config, opts.resource)) params.append('resource', r);
             return postTokenEndpoint(config, params, {
                 signal: opts.signal,
                 timeoutMs: opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
@@ -313,10 +339,14 @@ export function createAuth(config: DfidClientConfig) {
          *
          * Concurrency: calls with the same refresh token share one in-flight
          * request by default (`dedupe: false` opts out — note the first
-         * caller's signal/timeout then governs the shared request).
+         * caller's signal/timeout/resource then govern the shared request).
+         *
+         * `resource` (RFC 8707): the resource the grant was issued for —
+         * pass what signIn was given. Default: the hub URL.
          */
         refreshSession(opts: {
             refreshToken: string;
+            resource?: DfidResourceOption;
             signal?: AbortSignal;
             timeoutMs?: number;
             retries?: number;
@@ -351,6 +381,7 @@ export function createAuth(config: DfidClientConfig) {
                 if (config.oauthClientSecret) {
                     params.set('client_secret', config.oauthClientSecret);
                 }
+                for (const r of resourcesFor(config, opts.resource)) params.append('resource', r);
 
                 const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
                 // Clamp: negative/NaN retries must not skip the loop entirely

@@ -1,5 +1,5 @@
 export type DfidClientConfig = {
-    /** Base URL of devsforfun ID, e.g. https://devsforfun.app */
+    /** Base URL of devsforfun ID: https://www.devsforfun.app (the default; keep the `www.`). */
     url: string;
     /** projects.id (uuid) — used for X-DFF-Project on HMAC-authed calls */
     projectId: string;
