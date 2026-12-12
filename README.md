@@ -227,6 +227,35 @@ Strict semver. Breaking changes bump the major. Pre-1.0 (v0.x), minor bumps may 
 
 ## Changelog
 
+- **0.12.0** — **Breaking (pre-1.0 minor): works with the current hub
+  (Supabase GoTrue) and the new one (self-hosted Better Auth).** Upgrade
+  before the hub cutover; nothing needs redeploying at the cutover itself.
+  - **Breaking: the default hub URL is `https://www.devsforfun.app`** (was
+    the apex `https://devsforfun.app`, which redirects to www and drops
+    `Authorization` headers). If you set `DEVSFORFUN_ID_URL` to the apex,
+    switch it to www: the new hub accepts only its exact URL as the
+    `resource` below, so the apex fails sign-in with `invalid_target`.
+  - **Breaking (types): `DfidSession.aud` is `string | string[]`.** New-hub
+    access tokens carry a list that includes the hub URL; old-hub tokens
+    carry `'authenticated'`. Compare with "includes", not `===`.
+  - **New default behavior: RFC 8707 `resource`.** `auth.signIn`,
+    `handleCallback` and `refreshSession` send `resource=<hub URL>`. The new
+    hub mints JWT access tokens for it; the old hub ignores it. New optional
+    `resource` option on all three (a URL, a list, or `false` for none) and
+    exported type `DfidResourceOption`.
+  - **Additive:** `DfidSession` gains `iss`, `client_id` and `scope`.
+  - **Fix: both error shapes.** The token endpoint's errors are read from
+    RFC 6749 bodies (`{ error, error_description }`) and from nested ones
+    (`{ error: { code, message } }`), so a nested `invalid_grant` still sets
+    `requiresReauth`. `entitlements.pull`, `dataShare.*`, `sessions.*`,
+    `profile.*` and `webhooks.*` throw the error code from either shape
+    (a nested body used to surface as `[object Object]`).
+  - **Docs:** token verification rewritten for the new hub (ES256, keys via
+    discovery at `/.well-known/jwks.json`, `aud` including the hub URL, the
+    `client_id` check); the `@supabase/ssr` advice is gone.
+  - At the cutover, refresh tokens aren't migrated: the first refresh
+    answers `invalid_grant` (`requiresReauth`), so every user signs in once.
+  - No OpenAPI change: the hub's public spec is the same as in 0.11.1.
 - **0.11.3** — **Re-cut of 0.11.2, no code change.** `v0.11.2` was tagged
   by the old split release workflow (create-release-via-`GITHUB_TOKEN`,
   react-to-the-release-event), which never actually published due to
