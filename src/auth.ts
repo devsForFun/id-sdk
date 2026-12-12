@@ -453,7 +453,9 @@ export function createAuth(config: DfidClientConfig) {
         },
 
         // Decode a JWT into a session object. No signature verification —
-        // callers that need that should use Supabase SSR or fetch the JWKS.
+        // to verify, check it against the hub JWKS (ES256; found via
+        // /.well-known/openid-configuration), `aud` including the hub URL
+        // and `client_id` equal to yours. See jwt.ts and the README.
         getSession(accessToken: string): DfidSession {
             return decodeJwt(accessToken);
         },
