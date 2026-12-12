@@ -1,6 +1,7 @@
 import type { DfidClientConfig, DfidSession, TokenResponse } from './types.js';
 import { decodeJwt } from './jwt.js';
 import { DfidOAuthError } from './errors.js';
+import { oauthErrorBody } from './hub-error.js';
 
 // Auth surface — these helpers do not need the HMAC secret. They handle the
 // user-facing OAuth flow against devsforfun ID's authorization endpoints.
@@ -110,10 +111,10 @@ async function postTokenEndpoint(
         }
 
         if (!res.ok) {
-            const body = (await readJson(res)) as {
-                error?: string;
-                error_description?: string;
-            } | null;
+            // RFC 6749 `{ error, error_description }` (both hubs' token
+            // endpoint) or the nested `{ error: { code, message } }` envelope
+            // (the new hub's own routes), read the same way.
+            const body = oauthErrorBody(await readJson(res));
             const retryAfterHeader = res.headers.get('retry-after');
             const retryAfterSeconds = retryAfterHeader
                 ? Number(retryAfterHeader) || undefined
@@ -125,11 +126,11 @@ async function postTokenEndpoint(
                     ? 'rate_limited'
                     : res.status >= 500
                       ? 'server_error'
-                      : (body?.error ?? 'invalid_request');
+                      : (body.code ?? 'invalid_request');
             throw new DfidOAuthError({
                 code,
                 status: res.status,
-                description: body?.error_description,
+                description: body.description,
                 retryAfterSeconds,
             });
         }

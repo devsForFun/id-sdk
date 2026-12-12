@@ -1,5 +1,6 @@
 import type { DfidClientConfig, Profile } from './types.js';
 import { projectHeaders } from './hmac.js';
+import { hubErrorMessage } from './hub-error.js';
 
 export function createProfile(config: DfidClientConfig) {
     return {
@@ -25,8 +26,8 @@ export function createProfile(config: DfidClientConfig) {
                 body: JSON.stringify(data),
             });
             if (!res.ok) {
-                const err = (await res.json().catch(() => null)) as { error?: string } | null;
-                throw new Error(err?.error ?? `updateMe failed: ${res.status}`);
+                const err: unknown = await res.json().catch(() => null);
+                throw new Error(hubErrorMessage(err) ?? `updateMe failed: ${res.status}`);
             }
             return (await res.json()) as Profile;
         },
@@ -43,8 +44,8 @@ export function createProfile(config: DfidClientConfig) {
                 body: form,
             });
             if (!res.ok) {
-                const err = (await res.json().catch(() => null)) as { error?: string } | null;
-                throw new Error(err?.error ?? `uploadAvatar failed: ${res.status}`);
+                const err: unknown = await res.json().catch(() => null);
+                throw new Error(hubErrorMessage(err) ?? `uploadAvatar failed: ${res.status}`);
             }
             return (await res.json()) as { avatar_url: string; path: string };
         },
@@ -57,8 +58,8 @@ export function createProfile(config: DfidClientConfig) {
                 headers,
             });
             if (!res.ok) {
-                const err = (await res.json().catch(() => null)) as { error?: string } | null;
-                throw new Error(err?.error ?? `getUser failed: ${res.status}`);
+                const err: unknown = await res.json().catch(() => null);
+                throw new Error(hubErrorMessage(err) ?? `getUser failed: ${res.status}`);
             }
             return (await res.json()) as Profile;
         },

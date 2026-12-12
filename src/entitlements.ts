@@ -1,6 +1,7 @@
 import { decodeJwt } from './jwt.js';
 import { signProjectBody } from './hmac.js';
 import type { DfidClientConfig, PulledEntitlement } from './types.js';
+import { hubErrorMessage } from './hub-error.js';
 
 // In-memory, short-TTL cache for HMAC entitlement pulls. Keyed by
 // `${userId}:${appId}`. Per-process — a serverless instance gets its own
@@ -45,8 +46,8 @@ export function createEntitlements(config: DfidClientConfig) {
                 { headers },
             );
             if (!res.ok) {
-                const err = (await res.json().catch(() => null)) as { error?: string } | null;
-                throw new Error(err?.error ?? `entitlements.pull failed: ${res.status}`);
+                const err: unknown = await res.json().catch(() => null);
+                throw new Error(hubErrorMessage(err) ?? `entitlements.pull failed: ${res.status}`);
             }
             const value = (await res.json()) as {
                 entitled: boolean;

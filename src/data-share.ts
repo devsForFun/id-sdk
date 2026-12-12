@@ -1,5 +1,6 @@
 import type { DfidClientConfig } from './types.js';
 import { projectHeaders } from './hmac.js';
+import { hubErrorMessage } from './hub-error.js';
 
 // App-to-app data sharing (A ↔ B). A user grants a target app permission to
 // read scoped data the source app holds. The flow:
@@ -90,8 +91,8 @@ export function createDataShare(config: DfidClientConfig) {
                 body: JSON.stringify(body),
             });
             if (!res.ok) {
-                const err = (await res.json().catch(() => null)) as { error?: string } | null;
-                throw new Error(err?.error ?? `data-share.exchangeToken failed: ${res.status}`);
+                const err: unknown = await res.json().catch(() => null);
+                throw new Error(hubErrorMessage(err) ?? `data-share.exchangeToken failed: ${res.status}`);
             }
             return (await res.json()) as ExchangeTokenResult;
         },
@@ -134,8 +135,8 @@ export function createDataShare(config: DfidClientConfig) {
                     `${config.url}/api/profile/public/${encodeURIComponent(username)}`,
                 );
                 if (!res.ok) {
-                    const err = (await res.json().catch(() => null)) as { error?: string } | null;
-                    throw new Error(err?.error ?? `data-share.profile.getPublic failed: ${res.status}`);
+                    const err: unknown = await res.json().catch(() => null);
+                    throw new Error(hubErrorMessage(err) ?? `data-share.profile.getPublic failed: ${res.status}`);
                 }
                 return (await res.json()) as PublicProfile;
             },
