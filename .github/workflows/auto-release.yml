@@ -77,7 +77,9 @@ jobs:
         if: steps.check.outputs.exists == 'false'
         run: |
           GH="--@devsforfun:registry=https://npm.pkg.github.com --registry=https://npm.pkg.github.com"
-          echo '//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}' >> "$NPM_CONFIG_USERCONFIG"
+          # Newline first: setup-node writes this file without a final newline, so a
+          # plain append lands on its `always-auth=...` line and npm never sees the login.
+          printf '\n%s\n' '//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}' >> "$NPM_CONFIG_USERCONFIG"
           npm pkg delete publishConfig
           if npm view "@devsforfun/id-sdk@${{ steps.pkg.outputs.version }}" version $GH 2>/dev/null | grep -q .; then
             echo "v${{ steps.pkg.outputs.version }} is already on GitHub Packages; skipping."
