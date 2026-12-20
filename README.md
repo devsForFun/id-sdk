@@ -17,7 +17,7 @@ That's it — no `.npmrc` scope mapping or `GITHUB_TOKEN` required. (Pre-0.6.0 G
 The SDK reads four env vars by default; you can also pass them explicitly to `createDfidClient`.
 
 ```
-DEVSFORFUN_ID_URL=https://devsforfun.app
+DEVSFORFUN_ID_URL=https://www.devsforfun.app
 DEVSFORFUN_ID_PROJECT_ID=<projects.id (uuid) — used for HMAC layer>
 DEVSFORFUN_ID_HMAC_SECRET=<projects.signing_secret — shown once>
 DEVSFORFUN_ID_OAUTH_CLIENT_ID=<oauth_clients.client_id (dff_…) — used by auth.signIn / handleCallback>
@@ -28,6 +28,8 @@ All four come from the same screen when you create a project in the [developer p
 The HMAC secret is sensitive — never expose it to a browser bundle. Same goes for the OAuth client secret (used by `/api/oauth/token` server-side, not exposed in the SDK surface).
 
 `DEVSFORFUN_ID_OAUTH_CLIENT_ID` is only required if you call `auth.signIn` / `auth.handleCallback`. HMAC-only callers (webhooks, entitlements, sessions lookups) don't need it.
+
+`DEVSFORFUN_ID_URL` defaults to `https://www.devsforfun.app` (since 0.12.0). Keep the `www.`: the apex redirects to it and drops `Authorization` headers, and the hub accepts only its exact URL as the OAuth `resource` that `auth.*` sends.
 
 ## Use
 
@@ -79,7 +81,7 @@ const card = await dfid.dataShare.profile.getPublic('someusername');
 
 // sessions (server-only, HMAC) — "your sessions in this app" panels.
 // Only sessions/events attributable to YOUR app are returned (attribution is
-// GoTrue's native oauth_client_id, so cross-app isolation is structural).
+// the session's OAuth client, so cross-app isolation is structural).
 const { sessions, recent_events } = await dfid.sessions.list({ userId });
 // "sign out this device" — revoking a hub session or another app's session 404s:
 const { revoked } = await dfid.sessions.revoke({ sessionId: sessions[0].id });
@@ -154,15 +156,59 @@ Semantics worth knowing:
 - **Errors** — failures throw `DfidOAuthError` with `code`
   (`invalid_grant`, `rate_limited`, `network_error`, …), `status`,
   `description`, `retryAfterSeconds`, plus `requiresReauth` / `isTransient`
-  getters. `handleCallback` throws the same class.
+  getters. `handleCallback` throws the same class. RFC 6749 bodies
+  (`{ error, error_description }`) and nested ones
+  (`{ error: { code, message } }`) are read the same way.
+- **Resource** — `signIn`, `handleCallback` and `refreshSession` send the
+  RFC 8707 `resource` parameter, by default the hub URL. If you pass your
+  own `resource` to `signIn`, pass the same value to the other two
+  (`false` sends none).
 
-## Accessing your own Supabase with RLS (token re-minting)
+## Verifying hub tokens and using your own database with RLS (token re-minting)
 
-The SDK gives you the **verified hub identity** (`auth.getUser(token)` / the JWT's `sub`). It does **not** create your Supabase client — and you should **not** forward the hub token to your own Supabase's PostgREST. Supabase enforces signing-key `kid` uniqueness across an organization, so you cannot import the hub's signing key into your project (it 409s), which means your PostgREST has no way to verify a hub-issued token directly.
+The SDK gives you the hub identity: `auth.getSession(token)` decodes the access token, and its `sub` is the user id. It does **not** verify the signature, and it does not create your database client. Don't forward the hub token to your own Supabase's PostgREST (or any other API that enforces RLS with its own keys): it can't verify the hub's signature, and the hub token's `aud` isn't `authenticated`.
 
-Canonical pattern: give your satellite its **own** Supabase signing key, then in server code verify the hub JWT (`jose` against the hub JWKS) and **re-mint** a short-lived token signed with your own key, carrying the same `sub` and `role: authenticated`. Send that to PostgREST — `auth.uid()` resolves to the hub `sub` and your RLS works unchanged.
+Canonical pattern: give your satellite its **own** signing key. In server code, verify the hub access token, then **re-mint** a short-lived token signed with your own key, carrying the same `sub` and `role: authenticated`. Send that to PostgREST: `auth.uid()` resolves to the hub `sub` and your RLS works unchanged.
 
-The full walkthrough lives in the developer portal docs at `https://devsforfun.app/developer`.
+Verify the hub token with [`jose`](https://github.com/panva/jose):
+
+```ts
+import { createRemoteJWKSet, jwtVerify } from 'jose';
+
+const HUB = 'https://www.devsforfun.app';
+// Discovery names the key set (on the new hub: `${HUB}/.well-known/jwks.json`).
+const { jwks_uri } = await (await fetch(`${HUB}/.well-known/openid-configuration`)).json();
+const jwks = createRemoteJWKSet(new URL(jwks_uri));
+
+const { payload } = await jwtVerify(accessToken, jwks, {
+    algorithms: ['ES256', 'RS256'], // RS256 only for old-hub tokens, until the cutover is done
+    audience: [HUB, 'authenticated'], // 'authenticated' only for old-hub tokens
+});
+if (payload.client_id !== process.env.DEVSFORFUN_ID_OAUTH_CLIENT_ID) {
+    throw new Error('token was issued to another app');
+}
+// payload.sub is the user id.
+```
+
+What hub access tokens carry:
+
+| | new hub (Better Auth) | old hub (GoTrue, until the cutover) |
+|---|---|---|
+| algorithm | ES256 (`kty EC`, `crv P-256`, with a `kid`) | RS256 |
+| keys | `/.well-known/jwks.json`, named by discovery | named by discovery |
+| `iss` | the hub URL | `https://<ref>.supabase.co/auth/v1` |
+| `aud` | a list with the hub URL (plus the userinfo URL under `openid`) | `authenticated` |
+| `client_id` | your OAuth client UUID (also `azp`) | your OAuth client UUID |
+
+Both carry `sub` (user ids don't change), `email`, `role: "authenticated"`, `scope`, `iat` and `exp` (one hour), plus `session_id` while the grant still has a hub session.
+
+- **Check `client_id`.** Every app's tokens are signed by the same hub keys, so without this check a token issued to another app passes as a session in yours.
+- **`aud` is a list** on the new hub: compare with "includes" (as `jwtVerify`'s `audience` does), never `===`.
+- **Re-read discovery on an unknown `kid`.** The snippet reads it once; the cutover moves the key set, so when verification fails with `ERR_JWKS_NO_MATCHING_KEY`, fetch discovery again and retry once.
+- **Don't pin `iss`** until the old hub is gone, or list both values.
+- GoTrue-only claims (`aal`, `amr`, `app_metadata`, `user_metadata`, `is_anonymous`) are absent from new-hub tokens.
+
+The full walkthrough lives in the developer portal docs at `https://www.devsforfun.app/developer`.
 
 ## Engines
 
@@ -181,6 +227,35 @@ Strict semver. Breaking changes bump the major. Pre-1.0 (v0.x), minor bumps may 
 
 ## Changelog
 
+- **0.12.0** — **Breaking (pre-1.0 minor): works with the current hub
+  (Supabase GoTrue) and the new one (self-hosted Better Auth).** Upgrade
+  before the hub cutover; nothing needs redeploying at the cutover itself.
+  - **Breaking: the default hub URL is `https://www.devsforfun.app`** (was
+    the apex `https://devsforfun.app`, which redirects to www and drops
+    `Authorization` headers). If you set `DEVSFORFUN_ID_URL` to the apex,
+    switch it to www: the new hub accepts only its exact URL as the
+    `resource` below, so the apex fails sign-in with `invalid_target`.
+  - **Breaking (types): `DfidSession.aud` is `string | string[]`.** New-hub
+    access tokens carry a list that includes the hub URL; old-hub tokens
+    carry `'authenticated'`. Compare with "includes", not `===`.
+  - **New default behavior: RFC 8707 `resource`.** `auth.signIn`,
+    `handleCallback` and `refreshSession` send `resource=<hub URL>`. The new
+    hub mints JWT access tokens for it; the old hub ignores it. New optional
+    `resource` option on all three (a URL, a list, or `false` for none) and
+    exported type `DfidResourceOption`.
+  - **Additive:** `DfidSession` gains `iss`, `client_id` and `scope`.
+  - **Fix: both error shapes.** The token endpoint's errors are read from
+    RFC 6749 bodies (`{ error, error_description }`) and from nested ones
+    (`{ error: { code, message } }`), so a nested `invalid_grant` still sets
+    `requiresReauth`. `entitlements.pull`, `dataShare.*`, `sessions.*`,
+    `profile.*` and `webhooks.*` throw the error code from either shape
+    (a nested body used to surface as `[object Object]`).
+  - **Docs:** token verification rewritten for the new hub (ES256, keys via
+    discovery at `/.well-known/jwks.json`, `aud` including the hub URL, the
+    `client_id` check); the `@supabase/ssr` advice is gone.
+  - At the cutover, refresh tokens aren't migrated: the first refresh
+    answers `invalid_grant` (`requiresReauth`), so every user signs in once.
+  - No OpenAPI change: the hub's public spec is the same as in 0.11.1.
 - **0.11.3** — **Re-cut of 0.11.2, no code change.** `v0.11.2` was tagged
   by the old split release workflow (create-release-via-`GITHUB_TOKEN`,
   react-to-the-release-event), which never actually published due to

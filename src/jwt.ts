@@ -1,8 +1,19 @@
 import type { DfidSession } from './types.js';
 
-// Decodes a JWT without verifying the signature. Satellite apps that need
-// signature verification should use @supabase/ssr — devsforfun ID JWTs are
-// minted by GoTrue and verifiable via the public JWKS endpoint.
+// Decodes a JWT without verifying the signature: never trust the result for
+// access decisions on its own. To verify a hub access token, use a JOSE
+// library (e.g. `jose`) against the hub's public keys:
+//   - keys: the `jwks_uri` named by `${hubUrl}/.well-known/openid-configuration`
+//     (on the new hub, `/.well-known/jwks.json`); re-read discovery when a
+//     token's `kid` is unknown, since the cutover moves the key set;
+//   - algorithm: ES256 (new hub). Accept RS256 too until the old GoTrue hub
+//     is retired;
+//   - `aud`: a list that includes the hub URL (new hub), or 'authenticated'
+//     (old hub);
+//   - `client_id`: must equal your OAuth client UUID, or a token issued to
+//     another app passes as a session in yours.
+// `iss` is the hub URL on the new hub but `<supabase url>/auth/v1` on the old
+// one, so pin it only after the cutover (or list both).
 
 export function decodeJwt(token: string): DfidSession {
     const parts = token.split('.');

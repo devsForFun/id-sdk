@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { DfidClientConfig, WebhookSubscription } from './types.js';
 import { projectHeaders, signProjectBody } from './hmac.js';
+import { hubErrorMessage } from './hub-error.js';
 
 export function createWebhooks(config: DfidClientConfig) {
     return {
@@ -16,8 +17,8 @@ export function createWebhooks(config: DfidClientConfig) {
                 body,
             });
             if (!res.ok) {
-                const err = (await res.json().catch(() => null)) as { error?: string } | null;
-                throw new Error(err?.error ?? `subscribe failed: ${res.status}`);
+                const err: unknown = await res.json().catch(() => null);
+                throw new Error(hubErrorMessage(err) ?? `subscribe failed: ${res.status}`);
             }
             return (await res.json()) as WebhookSubscription;
         },
@@ -32,8 +33,8 @@ export function createWebhooks(config: DfidClientConfig) {
                 { method: 'DELETE', headers },
             );
             if (!res.ok) {
-                const err = (await res.json().catch(() => null)) as { error?: string } | null;
-                throw new Error(err?.error ?? `unsubscribe failed: ${res.status}`);
+                const err: unknown = await res.json().catch(() => null);
+                throw new Error(hubErrorMessage(err) ?? `unsubscribe failed: ${res.status}`);
             }
         },
 
@@ -49,8 +50,8 @@ export function createWebhooks(config: DfidClientConfig) {
                 body,
             });
             if (!res.ok) {
-                const err = (await res.json().catch(() => null)) as { error?: string } | null;
-                throw new Error(err?.error ?? `publish failed: ${res.status}`);
+                const err: unknown = await res.json().catch(() => null);
+                throw new Error(hubErrorMessage(err) ?? `publish failed: ${res.status}`);
             }
             return (await res.json()) as { event_id: string; enqueued: number };
         },

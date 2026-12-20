@@ -10,6 +10,7 @@ export type {
     Result,
     TokenResponse,
 } from './types.js';
+export type { DfidResourceOption } from './auth.js';
 export { DfidOAuthError } from './errors.js';
 export type { OAuthErrorCode } from './errors.js';
 export type {

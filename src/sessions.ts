@@ -1,6 +1,7 @@
 import type { DfidClientConfig } from './types.js';
 import { projectHeaders } from './hmac.js';
 import type { paths } from './generated/openapi-types.js';
+import { hubErrorMessage } from './hub-error.js';
 
 // Per-app sessions — "your sessions in this app" panels on satellites.
 //
@@ -51,8 +52,8 @@ export function createSessions(config: DfidClientConfig) {
                 { headers },
             );
             if (!res.ok) {
-                const err = (await res.json().catch(() => null)) as { error?: string } | null;
-                throw new Error(err?.error ?? `sessions.list failed: ${res.status}`);
+                const err: unknown = await res.json().catch(() => null);
+                throw new Error(hubErrorMessage(err) ?? `sessions.list failed: ${res.status}`);
             }
             return (await res.json()) as SessionsListResult;
         },
@@ -75,8 +76,8 @@ export function createSessions(config: DfidClientConfig) {
                 { method: 'DELETE', headers },
             );
             if (!res.ok) {
-                const err = (await res.json().catch(() => null)) as { error?: string } | null;
-                throw new Error(err?.error ?? `sessions.revoke failed: ${res.status}`);
+                const err: unknown = await res.json().catch(() => null);
+                throw new Error(hubErrorMessage(err) ?? `sessions.revoke failed: ${res.status}`);
             }
             const json = (await res.json()) as SessionRevokeResponse;
             return { revoked: json.revoked, sessionId: json.session_id };

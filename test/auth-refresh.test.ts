@@ -96,6 +96,54 @@ describe('auth.refreshSession', () => {
         expect(fetchMock).toHaveBeenCalledTimes(1);
     });
 
+    it('reads invalid_grant from the nested { error: { code, message } } envelope too', async () => {
+        fetchMock.mockResolvedValue(
+            jsonResponse(
+                { error: { code: 'invalid_grant', message: 'invalid refresh token' } },
+                { status: 400 },
+            ),
+        );
+        const dfid = makeClient();
+
+        const err = await dfid.auth.refreshSession({ refreshToken: 'rt-gotrue-era' }).catch((e) => e);
+
+        expect(err).toBeInstanceOf(DfidOAuthError);
+        expect(err.code).toBe('invalid_grant');
+        expect(err.description).toBe('invalid refresh token');
+        expect(err.message).toBe('invalid_grant: invalid refresh token');
+        expect(err.requiresReauth).toBe(true);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('falls back to invalid_request for a 4xx body with no usable error', async () => {
+        fetchMock.mockResolvedValue(jsonResponse({ error: { retryable: false } }, { status: 400 }));
+        const dfid = makeClient();
+
+        const err = await dfid.auth.refreshSession({ refreshToken: 'rt-1' }).catch((e) => e);
+
+        expect(err).toBeInstanceOf(DfidOAuthError);
+        expect(err.code).toBe('invalid_request');
+        expect(err.description).toBeUndefined();
+        expect(err.requiresReauth).toBe(false);
+    });
+
+    it('maps the new hub 429 (temporarily_unavailable + Retry-After) to rate_limited', async () => {
+        fetchMock.mockResolvedValue(
+            jsonResponse(
+                { error: 'temporarily_unavailable', error_description: 'Too many token requests. Retry shortly.' },
+                { status: 429, headers: { 'Retry-After': '60' } },
+            ),
+        );
+        const dfid = makeClient();
+
+        const err = await dfid.auth.refreshSession({ refreshToken: 'rt-1' }).catch((e) => e);
+
+        expect(err.code).toBe('rate_limited');
+        expect(err.retryAfterSeconds).toBe(60);
+        expect(err.isTransient).toBe(true);
+        expect(err.requiresReauth).toBe(false);
+    });
+
     it('maps 429 to rate_limited with retryAfterSeconds and fails fast on a long Retry-After', async () => {
         fetchMock.mockResolvedValue(
             jsonResponse(
@@ -378,6 +426,21 @@ describe('auth.handleCallback error mapping', () => {
         expect(err.code).toBe('invalid_grant');
         expect(err.message).toBe('invalid_grant: Code expired.');
         expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('reads the nested { error: { code, message } } envelope on a code exchange', async () => {
+        fetchMock.mockResolvedValue(
+            jsonResponse({ error: { code: 'invalid_grant', message: 'Code already used.' } }, { status: 400 }),
+        );
+        const dfid = makeClient();
+
+        const err = await dfid.auth
+            .handleCallback({ code: 'c', codeVerifier: 'v', redirectUri: 'https://app/cb' })
+            .catch((e) => e);
+
+        expect(err).toBeInstanceOf(DfidOAuthError);
+        expect(err.code).toBe('invalid_grant');
+        expect(err.message).toBe('invalid_grant: Code already used.');
     });
 
     it('returns the named TokenResponse shape on success', async () => {

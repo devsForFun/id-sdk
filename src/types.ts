@@ -1,5 +1,5 @@
 export type DfidClientConfig = {
-    /** Base URL of devsforfun ID, e.g. https://devsforfun.app */
+    /** Base URL of devsforfun ID: https://www.devsforfun.app (the default; keep the `www.`). */
     url: string;
     /** projects.id (uuid) — used for X-DFF-Project on HMAC-authed calls */
     projectId: string;
@@ -76,10 +76,28 @@ export type WebhookSubscription = {
     created_at: string;
 };
 
+/**
+ * Claims of a hub access token, decoded (not verified) by auth.getSession /
+ * decodeJwt. Both hubs set `sub` (the user id, unchanged by the migration),
+ * `email`, `role` ('authenticated'), `client_id`, `scope`, `iat` and `exp`.
+ *
+ *   old hub (GoTrue):      `aud` 'authenticated', `iss` <supabase>/auth/v1
+ *   new hub (Better Auth): `aud` [hub URL, userinfo URL], `iss` the hub URL
+ *
+ * GoTrue-only claims (`aal`, `amr`, `app_metadata`, `user_metadata`,
+ * `is_anonymous`) are absent from new-hub tokens.
+ */
 export type DfidSession = {
     sub: string;
     email?: string;
-    aud?: string;
+    /** A string (old hub: 'authenticated') or a list that includes the hub URL (new hub). */
+    aud?: string | string[];
+    /** Issuer: the hub URL (new hub) or `<supabase url>/auth/v1` (old hub). */
+    iss?: string;
+    /** The OAuth client (UUID) the token was issued to. Check it equals yours. */
+    client_id?: string;
+    /** Space-separated granted scopes. */
+    scope?: string;
     role?: string;
     entitlements?: string[];
     iat?: number;

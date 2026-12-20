@@ -1,7 +1,9 @@
 // OAuth/OIDC error taxonomy for the token endpoint. The hub returns RFC 6749
-// envelopes ({ error, error_description }); network-level failures and rate
-// limits are folded into the same class so callers can branch on `code`,
-// `requiresReauth`, and `isTransient` without string-matching messages.
+// envelopes ({ error, error_description }); the nested { error: { code,
+// message } } shape is read the same way (code → `code`, message →
+// `description`). Network-level failures and rate limits are folded into the
+// same class so callers can branch on `code`, `requiresReauth`, and
+// `isTransient` without string-matching messages.
 
 export type OAuthErrorCode =
     | 'invalid_request'
@@ -17,7 +19,7 @@ export class DfidOAuthError extends Error {
     readonly code: OAuthErrorCode;
     /** HTTP status of the token response, or null when the request never completed. */
     readonly status: number | null;
-    /** RFC 6749 error_description, when the hub provided one. */
+    /** RFC 6749 error_description (or the nested envelope's `message`), when the hub provided one. */
     readonly description?: string;
     /** Parsed Retry-After (seconds) on 429 responses. */
     readonly retryAfterSeconds?: number;
