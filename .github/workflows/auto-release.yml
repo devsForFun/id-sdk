@@ -45,9 +45,17 @@ jobs:
         if: steps.check.outputs.exists == 'false'
       - run: npm run build
         if: steps.check.outputs.exists == 'false'
+      # Each publish step skips a version its registry already has, so after a
+      # later step fails, re-running this workflow (workflow_dispatch) finishes
+      # the job instead of failing on npm's "cannot publish over" 409.
       - name: npm publish v${{ steps.pkg.outputs.version }}
         if: steps.check.outputs.exists == 'false'
-        run: npm publish --provenance --access public
+        run: |
+          if npm view "@devsforfun/id-sdk@${{ steps.pkg.outputs.version }}" version 2>/dev/null | grep -q .; then
+            echo "v${{ steps.pkg.outputs.version }} is already on npm; skipping."
+          else
+            npm publish --provenance --access public
+          fi
         env:
           # OIDC trusted publishing is preferred (needs no secret — see RELEASING.md
           # for the one-time npmjs.com setup). This is the fallback if that isn't
@@ -57,13 +65,25 @@ jobs:
       # .npmrc keeps resolving" — first-party repos (e.g. devsForFun/id) map
       # the whole @devsforfun scope to GitHub Packages. This is a WRITE to a
       # package associated with THIS repo, so the default GITHUB_TOKEN can do
-      # it (given packages: write above) — no extra secret needed. --registry
-      # overrides publishConfig for just this invocation; prepublishOnly no
-      # longer gates on registry (see scripts/check-publish-registry.mjs), so
-      # this only re-checks dist/ is present (already built above).
+      # it (given packages: write above) — no extra secret needed.
+      # A plain --registry flag is NOT enough (that's how v0.12.0's mirror
+      # failed): publishConfig.registry and the committed .npmrc's
+      # @devsforfun:registry both beat it and send the publish back to npmjs
+      # (409). So: drop publishConfig from this throwaway checkout, override the
+      # scope registry on the command line, and give npm the GitHub Packages
+      # login that setup-node's .npmrc (npmjs only) lacks. prepublishOnly only
+      # re-checks dist/ (built above).
       - name: Mirror v${{ steps.pkg.outputs.version }} to GitHub Packages
         if: steps.check.outputs.exists == 'false'
-        run: npm publish --registry=https://npm.pkg.github.com
+        run: |
+          GH="--@devsforfun:registry=https://npm.pkg.github.com --registry=https://npm.pkg.github.com"
+          echo '//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}' >> "$NPM_CONFIG_USERCONFIG"
+          npm pkg delete publishConfig
+          if npm view "@devsforfun/id-sdk@${{ steps.pkg.outputs.version }}" version $GH 2>/dev/null | grep -q .; then
+            echo "v${{ steps.pkg.outputs.version }} is already on GitHub Packages; skipping."
+          else
+            npm publish $GH
+          fi
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Tag + GitHub Release v${{ steps.pkg.outputs.version }}

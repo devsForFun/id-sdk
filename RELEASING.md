@@ -34,7 +34,17 @@ If trusted publishing is ever removed/broken, the workflow falls back to an
 
 The GitHub Packages mirror publish uses the default `GITHUB_TOKEN` (given
 `permissions: packages: write`) — no separate token needed, since that's a
-write to a package associated with this same repo.
+write to a package associated with this same repo. A bare
+`--registry=https://npm.pkg.github.com` is not enough to aim it there:
+`publishConfig.registry` and this repo's `.npmrc` (`@devsforfun:registry`)
+both win over it, which is how v0.12.0's mirror ended up re-publishing to
+npmjs and failing with a 409. The workflow drops `publishConfig` in its
+checkout and passes `--@devsforfun:registry` as well.
+
+**If a release run fails part-way, re-run it:** Actions → Auto Release →
+Run workflow (or `gh workflow run auto-release.yml -R devsForFun/id-sdk`).
+Each publish step skips a registry that already has the version, so the
+re-run finishes the mirror and the tag + GitHub Release.
 
 ## Manual publish (fallback / first bootstrap)
 
@@ -45,5 +55,7 @@ pins publishes to registry.npmjs.org so that override cannot hijack a
 release.
 
 After publishing to npm, mirror to GitHub Packages so existing first-party
-`.npmrc` setups keep resolving: `npm publish --registry=https://npm.pkg.github.com`
-(the automated workflow already does this — only needed if publishing by hand).
+`.npmrc` setups keep resolving (the automated workflow already does this —
+only needed if publishing by hand, with a token that has `write:packages`):
+`npm pkg delete publishConfig && npm publish --@devsforfun:registry=https://npm.pkg.github.com --registry=https://npm.pkg.github.com`,
+then `git checkout package.json`.
